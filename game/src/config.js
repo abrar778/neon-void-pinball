@@ -1,5 +1,8 @@
 // Tuning constants and the neon theme for NEON VOID PINBALL.
-export const FIELD = { width: 960, height: 720 };
+// The canvas is playfield (left) plus a side mission panel (right).
+export const FIELD = { width: 1280, height: 720 };
+export const PLAY_W = 960;        // playfield region width in screen units
+export const PANEL_W = 320;       // side panel width (FIELD.width - PLAY_W)
 
 // The playfield is a trapezoid: the top is narrower than the bottom (pseudo-3D tilt).
 // Table geometry lives in world units 0..1000 wide by 0..1600 tall; the renderer
@@ -20,9 +23,23 @@ export const SCORE = {
   spinner: 120,
   ramp: 900,
   laneRollover: 40,
+  jackpot: 50000,
   extraBallAt: 250000,
   multiplierStep: 1,
 };
+
+// Mission design: four chained goals; completing all four lights VOID JACKPOT,
+// collected by another ramp shot. RAMP RIDER completion starts a multiball,
+// BUMPER FURY starts a 20-second 2x scoring fever.
+export const MISSIONS = [
+  { name: 'VOID BANKS', goal: 2, color: '#e04f9e' },
+  { name: 'NEON LANES', goal: 3, color: '#22e0ff' },
+  { name: 'RAMP RIDER', goal: 3, color: '#3de08f' },
+  { name: 'BUMPER FURY', goal: 25, color: '#ffc93d' },
+];
+
+export const BALL_SAVE_SECONDS = 8;
+export const FEVER_SECONDS = 20;
 
 export const THEME = {
   backdrop: '#0b0716',
@@ -42,6 +59,7 @@ export const THEME = {
   text: '#cfc8ff',
   accent: '#8f7dff',
   panel: '#191242',
+  gold: '#ffd76e',
 };
 
 // WebAudio synth (no audio assets).

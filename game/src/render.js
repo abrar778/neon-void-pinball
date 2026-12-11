@@ -1,7 +1,7 @@
 // Rendering for NEON VOID PINBALL: a pseudo-3D tilted table with neon glow walls,
 // dome-lit bumpers, a glowing ramp, drop targets, rollover lanes, flippers, the
 // plunger, score panel and attract-mode glow. All Canvas 2D with layered gradients.
-import { FIELD, THEME, TABLE } from './config.js';
+import { FIELD, THEME, TABLE, PLAY_W, PANEL_W } from './config.js';
 import { WORLD } from './table.js';
 
 const view = { scale: 1, x: 0, y: 0 };
@@ -19,12 +19,12 @@ function proj(x, y) {
   const squeeze = 1 - 0.18 * (1 - t);           // top rows pulled inward
   const cx = WORLD.width / 2;
   const px = cx + (x - cx) * squeeze;
-  const sx = 250 + px * (FIELD.width - 500) / WORLD.width;
+  const sx = 250 + px * (PLAY_W - 500) / WORLD.width;
   const sy = 60 + t * (FIELD.height - 130);
   return { x: sx, y: sy, squeeze };
 }
 
-export function render(ctx, world, ball, state, now) {
+export function render(ctx, world, ballList, state, now) {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(view.scale, view.scale);
@@ -39,13 +39,198 @@ export function render(ctx, world, ball, state, now) {
   drawBumpers(ctx, world, now);
   drawSpinner(ctx, world, now);
   drawFlippers(ctx, world);
-  drawBall(ctx, ball, now);
+  for (const b of ballList) drawBall(ctx, b, now);
   drawDrainGlow(ctx, world, now);
+  drawPopups(ctx, state, now);
   drawHud(ctx, state, now);
+  drawSidePanel(ctx, state, now);
   if (state.mode === 'title') drawTitle(ctx, now);
   if (state.mode === 'gameover') drawGameOver(ctx, state);
   ctx.restore();
 }
+
+// Floating callouts over the playfield: combos, multiball, jackpot, saves.
+function drawPopups(ctx, state, now) {
+  const LIFE = 2.4;
+  const alive = state.popups.filter((p) => state.time - p.born < LIFE);
+  for (let i = 0; i < alive.length; i += 1) {
+    const p = alive[i];
+    const age = state.time - p.born;
+    const rise = age * 26;
+    const alpha = age < LIFE - 0.5 ? 1 : Math.max(0, (LIFE - age) / 0.5);
+    const y = 300 - i * 56 - rise;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = p.color;
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(p.text, 480, y);
+    if (p.sub) {
+      ctx.font = '16px monospace';
+      ctx.fillStyle = THEME.text;
+      ctx.fillText(p.sub, 480, y + 24);
+    }
+    ctx.restore();
+  }
+}
+
+// The right-hand mission panel: title plate, glowing score, missions with
+// progress bars, lamp row, mode banner and the control legend.
+function drawSidePanel(ctx, state, now) {
+  const x0 = PLAY_W + 12;
+  const w = PANEL_W - 24;
+  // panel backing
+  const bg = ctx.createLinearGradient(0, 0, 0, FIELD.height);
+  bg.addColorStop(0, '#0d0a26');
+  bg.addColorStop(1, '#08061a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(PLAY_W, 0, PANEL_W, FIELD.height);
+  ctx.strokeStyle = 'rgba(143,125,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(PLAY_W + 1, 0, PANEL_W - 2, FIELD.height);
+
+  // title plate: brass frame with neon wordmark
+  const plate = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+  plate.addColorStop(0, '#4a3a18');
+  plate.addColorStop(0.5, '#ffd76e');
+  plate.addColorStop(1, '#4a3a18');
+  ctx.fillStyle = plate;
+  ctx.fillRect(x0, 14, w, 46);
+  ctx.fillStyle = '#120a1e';
+  ctx.font = 'bold 27px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('NEON VOID', x0 + w / 2, 38);
+
+  // score, big and glowing
+  const pulse = 0.7 + 0.3 * Math.sin(now / 300);
+  ctx.save();
+  ctx.shadowColor = THEME.wallGlow;
+  ctx.shadowBlur = 6 + 14 * pulse;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 40px monospace';
+  ctx.fillText(String(state.score).padStart(7, '0'), x0 + w / 2, 92);
+  ctx.restore();
+  ctx.font = '14px monospace';
+  ctx.fillStyle = THEME.accent;
+  ctx.fillText('BEST ' + String(state.high).padStart(7, '0'), x0 + w / 2, 122);
+
+  // ball + multiplier chips
+  ctx.font = 'bold 15px monospace';
+  const chip = (label, cx, color) => {
+    ctx.fillStyle = 'rgba(143,125,255,0.16)';
+    roundRect(ctx, cx - 62, 138, 124, 30, 8);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    roundRect(ctx, cx - 62, 138, 124, 30, 8);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, 154);
+  };
+  chip('BALL ' + Math.min(state.ball, state.ballsTotal) + '/' + state.ballsTotal, x0 + 68, THEME.text);
+  chip('x' + state.multiplier + ' SCORE', x0 + 198, THEME.gold);
+
+  // missions with progress bars
+  ctx.textAlign = 'left';
+  ctx.font = '12px monospace';
+  ctx.fillStyle = THEME.accent;
+  ctx.fillText('MISSIONS', x0 + 4, 196);
+  let my = 210;
+  for (const m of state.missions) {
+    ctx.fillStyle = m.color;
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(m.name, x0 + 6, my + 9);
+    ctx.fillStyle = THEME.text;
+    ctx.font = '12px monospace';
+    const done = m.progress >= m.goal;
+    ctx.fillText(done ? 'DONE' : m.progress + '/' + m.goal, x0 + w - 46, my + 9);
+    // bar
+    ctx.fillStyle = 'rgba(143,125,255,0.15)';
+    roundRect(ctx, x0 + 6, my + 18, w - 12, 10, 5);
+    ctx.fill();
+    const frac = Math.min(1, m.progress / m.goal);
+    if (frac > 0) {
+      ctx.fillStyle = m.color;
+      ctx.save();
+      ctx.shadowColor = m.color;
+      ctx.shadowBlur = 8;
+      roundRect(ctx, x0 + 6, my + 18, (w - 12) * frac, 10, 5);
+      ctx.fill();
+      ctx.restore();
+    }
+    my += 44;
+  }
+
+  // lamp row: BALL SAVE · KICKBACK · FEVER · JACKPOT
+  ctx.textAlign = 'center';
+  ctx.font = '11px monospace';
+  const lamps = [
+    { label: 'BALL SAVE', on: state.time < state.ballSaveUntil, color: '#22e0ff' },
+    { label: 'KICKBACK', on: state.kickbackArmed, color: '#ff7a3d' },
+    { label: 'FEVER', on: state.time < state.feverUntil, color: '#ffc93d' },
+    { label: 'JACKPOT', on: state.jackpotReady, color: '#ffd76e' },
+  ];
+  let lx = x0 + 40;
+  for (const lamp of lamps) {
+    const lit = lamp.on && (Math.sin(now / 180) > -0.3 || lamp.on);
+    ctx.fillStyle = lamp.on ? mixLight(lamp.color, 0.25) : 'rgba(120,110,180,0.25)';
+    ctx.beginPath();
+    ctx.arc(lx, my + 16, 9, 0, Math.PI * 2);
+    ctx.fill();
+    if (lamp.on) {
+      ctx.save();
+      ctx.shadowColor = lamp.color;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = lamp.color;
+      ctx.beginPath();
+      ctx.arc(lx, my + 16, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = lamp.on ? lamp.color : 'rgba(150,140,210,0.5)';
+    ctx.fillText(lamp.label, lx, my + 36);
+    lx += 74;
+  }
+  my += 52;
+
+  // mode banner
+  let banner = null;
+  if (state.jackpotReady) banner = ['VOID JACKPOT READY', '#ffd76e'];
+  else if (state.time < state.feverUntil) banner = ['BUMPER FEVER 2X', '#ffc93d'];
+  else if (state.popups.length && state.popups[state.popups.length - 1].text.includes('MULTIBALL')) banner = ['MULTIBALL IN PLAY', '#ff3d81'];
+  if (banner) {
+    ctx.save();
+    ctx.shadowColor = banner[1];
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = banner[1];
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(banner[0], x0 + w / 2, my + 10);
+    ctx.restore();
+  }
+
+  // fever timer bar
+  if (state.time < state.feverUntil) {
+    const left = (state.feverUntil - state.time) / FEVER_SECONDS_LEFT();
+    ctx.fillStyle = 'rgba(255,201,61,0.2)';
+    roundRect(ctx, x0 + 6, my + 26, w - 12, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = THEME.bumperC;
+    roundRect(ctx, x0 + 6, my + 26, (w - 12) * Math.max(0, left), 8, 4);
+    ctx.fill();
+  }
+
+  // control legend pinned at the bottom
+  ctx.fillStyle = 'rgba(143,125,255,0.55)';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('Z / ←  LEFT FLIPPER', x0 + w / 2, FIELD.height - 64);
+  ctx.fillText('/ or →  RIGHT FLIPPER', x0 + w / 2, FIELD.height - 44);
+  ctx.fillText('SPACE  PLUNGER · N  NUDGE', x0 + w / 2, FIELD.height - 24);
+}
+function FEVER_SECONDS_LEFT() { return 20; }
 
 function drawBackbox(ctx, now) {
   const g = ctx.createLinearGradient(0, 0, 0, FIELD.height);

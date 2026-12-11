@@ -181,11 +181,13 @@ function frame(nowMs) {
     handleEvents(events, STEP);
     acc -= STEP;
   }
+  window.__frames = (window.__frames || 0) + 1;
   try {
     render(ctx, world, ball, state, now * 1000);
   } catch (err) {
     window.__renderError = String(err && err.message || err);
   }
-  requestAnimationFrame(frame);
+  setTimeout(() => frame(performance.now()), 1000 / 60);
 }
 requestAnimationFrame(frame);
+setInterval(() => frame(performance.now()), 1000 / 60);

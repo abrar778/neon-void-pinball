@@ -1,61 +1,54 @@
-// Every tuning number and colour in one place. The playfield is a fixed 1280x720 logical area;
-// the renderer scales it to the window, so no rule below depends on the screen size.
+// Tuning constants and the neon theme for NEON VOID PINBALL.
+export const FIELD = { width: 960, height: 720 };
 
-export const FIELD = { width: 1280, height: 720, groundY: 664 };
-
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
-
-export const PLAYER = {
-  width: 72,
-  height: 24,
-  speed: 560,
-  invulnerable: 1.5,
+// The playfield is a trapezoid: the top is narrower than the bottom (pseudo-3D tilt).
+// Table geometry lives in world units 0..1000 wide by 0..1600 tall; the renderer
+// projects the trapezoid onto the screen with a perspective squeeze.
+export const TABLE = {
+  gravity: 1500,          // px/s^2 in world space
+  ballRadius: 14,
+  launchCharge: 1250,     // max plunger speed px/s
+  nudgeCooldown: 0.9,
+  tiltLimit: 3,
+  restitution: 0.72,
 };
 
-export const LIVES = 3;
-
-export const BLOCK = {
-  minWidth: 40,
-  maxWidth: 110,
-  height: 36,
-  speed: 240,
-  speedPerLevel: 30,
-  speedJitter: 90,
-  interval: 0.55,
-  intervalScale: 0.88,
-  minInterval: 0.14,
-  dodgePoints: 1,
+export const SCORE = {
+  bumper: 150,
+  slingshot: 75,
+  dropTarget: 500,
+  spinner: 120,
+  ramp: 900,
+  laneRollover: 40,
+  extraBallAt: 250000,
+  multiplierStep: 1,
 };
 
-export const COIN = {
-  size: 24,
-  speed: 190,
-  speedPerLevel: 14,
-  interval: 1.4,
-  intervalJitter: 0.8,
-  points: 10,
+export const THEME = {
+  backdrop: '#0b0716',
+  tableEdge: '#2b2352',
+  tableFill: '#141031',
+  tableFill2: '#1a1440',
+  wall: '#5a49e0',
+  wallGlow: '#8f7dff',
+  bumperA: '#ff3d81',
+  bumperB: '#22e0ff',
+  bumperC: '#ffc93d',
+  sling: '#ff7a3d',
+  ramp: '#3de08f',
+  target: '#e04f9e',
+  flipper: '#f4f4ff',
+  ball: '#e8e6ff',
+  text: '#cfc8ff',
+  accent: '#8f7dff',
+  panel: '#191242',
 };
 
-/** Seconds of play per level, and the last level: speeds and spawn rates stop growing there. */
-export const LEVEL = { seconds: 12, max: 12 };
-
-/** How many falling things can exist at once; the pool is allocated once, at boot. */
-export const POOL_SIZE = 64;
-
-export const PALETTE = {
-  backdrop: '#11141b',
-  sky: '#1b1f2a',
-  ground: '#2a3040',
-  player: '#4fc3f7',
-  block: '#e5534b',
-  coin: '#f2c94c',
-  panel: '#252b38',
-  text: '#eef1f5',
-  muted: '#8b93a3',
+// WebAudio synth (no audio assets).
+export const AUDIO = {
+  master: 0.45,
+  bumperFreq: 320,
+  slingFreq: 220,
+  flipperFreq: 140,
+  rampFreq: 660,
 };
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the best score is kept between visits (this browser only). */
-export const BEST_KEY = 'block-dodger.best';

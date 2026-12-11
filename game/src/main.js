@@ -1,134 +1,191 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
-
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+// Game state machine, input, the fixed-step loop, scoring and the screenshot hook.
+import { TABLE, SCORE, FIELD } from './config.js';
+import { makeTable, WORLD } from './table.js';
+import { makeBall, stepPhysics } from './physics.js';
+import { render, computeView } from './render.js';
+import { sounds } from './sounds.js';
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const ctx = canvas.getContext('2d');
+computeView(canvas);
+window.addEventListener('resize', () => computeView(canvas));
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
+export const state = {
+  mode: 'title',           // title | play | gameover
+  score: 0,
+  high: Number(localStorage.getItem('neonvoid.high') || 0),
+  ball: 1,
+  ballsTotal: 3,
+  multiplier: 1,
+  tilt: 0,
+  launchHeld: false,
+  launchCharge: 0,
+  ballInLane: true,
+  leftBank: [false, false, false, false],
+  rightBank: [false, false, false, false],
+  extraAwarded: 0,
+};
+
+export const world = { table: makeTable() };
+export const ball = makeBall();
+
+const input = { left: false, right: false, nudge: false };
+let last = performance.now();
+let acc = 0;
+const STEP = 1 / 120;
+
+// expose for shots.js
+window.__pinball = { state, world, ball, canvas };
+
+document.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'Space') {
+    if (state.mode === 'title') startGame();
+    else if (state.mode === 'gameover') startGame();
+    else state.launchHeld = true;
+    e.preventDefault();
+  }
+  if (e.code === 'KeyZ' || e.code === 'ArrowLeft') { input.left = true; flip(-1, 1); }
+  if (e.code === 'Slash' || e.code === 'ArrowRight') { input.right = true; flip(1, 1); }
+  if (e.code === 'KeyN') nudge();
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    state.launchHeld = false;
+    if (state.mode === 'play' && state.ballInLane) launch();
+    e.preventDefault();
+  }
+  if (e.code === 'KeyZ' || e.code === 'ArrowLeft') { input.left = false; flip(-1, -1); }
+  if (e.code === 'Slash' || e.code === 'ArrowRight') { input.right = false; flip(1, -1); }
+});
+
+function flip(side, dir) {
+  if (state.mode !== 'play') return;
+  const f = world.table.flippers.find((fl) => fl.side === side);
+  if (f) f.press = dir > 0 ? 1 : 0;
+  if (dir > 0) sounds.flipper();
+}
+
+function nudge() {
+  if (state.mode !== 'play' || state.nudgeLock) return;
+  state.nudgeLock = true;
+  setTimeout(() => { state.nudgeLock = false; }, TABLE.nudgeCooldown * 1000);
+  ball.vx += (Math.random() - 0.5) * 160;
+  ball.vy -= 110;
+  state.tilt += 1;
+  if (state.tilt > TABLE.tiltLimit) drainBall(true);
+}
+
+function startGame() {
+  state.mode = 'play';
+  state.score = 0;
+  state.ball = 1;
+  state.multiplier = 1;
+  state.tilt = 0;
+  state.extraAwarded = 0;
+  state.leftBank = [false, false, false, false];
+  state.rightBank = [false, false, false, false];
+  resetBallInLane();
+}
+
+function resetBallInLane() {
+  ball.x = 860; ball.y = 1460;
+  ball.vx = 0; ball.vy = 0;
+  ball.onRamp = false;
+  ball.live = true;
+  ball.trail = [];
+  state.ballInLane = true;
+  state.launchCharge = 0;
+}
+
+function launch() {
+  const speed = 600 + state.launchCharge * (TABLE.launchCharge / 1000);
+  ball.vy = -speed;
+  ball.vx = -30;
+  state.ballInLane = false;
+  sounds.launch();
+}
+
+function addScore(points) {
+  state.score += Math.round(points * state.multiplier);
+  if (state.score >= SCORE.extraBallAt * (state.extraAwarded + 1)) {
+    state.extraAwarded += 1;
+    state.ballsTotal += 1;
+    sounds.extraBall();
   }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+function drainBall(tilted = false) {
+  sounds.drain();
+  if (tilted) state.score = Math.round(state.score * 0.7);
+  state.ball += 1;
+  state.tilt = 0;
+  state.multiplier = 1;
+  if (state.ball > state.ballsTotal) {
+    state.mode = 'gameover';
+    if (state.score > state.high) {
+      state.high = state.score;
+      localStorage.setItem('neonvoid.high', String(state.high));
+    }
+  } else {
+    resetBallInLane();
   }
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
+function handleEvents(events, dt) {
+  const t = world.table;
+  if (events.bumper) { addScore(SCORE.bumper * events.bumper); for (let i = 0; i < events.bumper; i += 1) sounds.bumper(); }
+  if (events.slingshot) { addScore(SCORE.slingshot * events.slingshot); sounds.slingshot(); }
+  if (events.flipper) sounds.flipper();
+  if (events.dropTarget) {
+    addScore(SCORE.dropTarget * events.dropTarget);
+    sounds.target();
+    for (let i = 0; i < events.dropTarget; i += 1) {
+      // mark the bank letter for the side the ball is on
+      const side = ball.x < 500 ? state.leftBank : state.rightBank;
+      const idx = side.indexOf(false);
+      if (idx >= 0) side[idx] = true;
+      if (side.every(Boolean)) {
+        state.multiplier += 1;
+        for (let k = 0; k < side.length; k += 1) side[k] = false;
       }
-    } else {
-      accumulator = 0;
     }
-    renderer.draw(world.state, screen, best);
   }
+  if (events.bank) sounds.target();
+  if (events.rollover) { addScore(SCORE.laneRollover * events.rollover); sounds.rollover(); }
+  if (events.lanesComplete) { state.multiplier += 1; sounds.ramp(); }
+  if (events.rampEnter) sounds.ramp();
+  if (events.ramping) { addScore(SCORE.ramp * dt * 8); }
+  if (events.rampExit) { addScore(SCORE.ramp); sounds.ramp(); }
+  if (events.spinner) { addScore(SCORE.spinner * events.spinner); sounds.rollover(); }
+  if (events.drain) drainBall();
+}
 
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
+function frame(nowMs) {
+  const now = nowMs / 1000;
+  let dt = Math.min(0.05, nowMs / 1000 - last / 1000);
+  last = nowMs;
+  acc += dt;
+  while (acc >= STEP) {
+    const events = {};
+    if (state.mode === 'play') {
+      if (state.launchHeld && state.ballInLane) state.launchCharge = Math.min(1000, state.launchCharge + 700 * STEP);
+      if (!state.ballInLane && ball.live) stepPhysics(world, ball, STEP, events);
+      if (state.ballInLane) {
+        // ball waits in the lane on the plunger
+        ball.x = 860; ball.y = 1460 - state.launchCharge * 0.14;
+        ball.vx = 0; ball.vy = 0;
+      }
+      if (state.tilt >= TABLE.tiltLimit) drainBall(true);
     }
-  });
-
-  announce('Block Dodger. Press Space or click to start.');
+    handleEvents(events, STEP);
+    acc -= STEP;
+  }
+  try {
+    render(ctx, world, ball, state, now * 1000);
+  } catch (err) {
+    window.__renderError = String(err && err.message || err);
+  }
   requestAnimationFrame(frame);
 }
-
-if (shot) runShot(shot);
-else runGame();
+requestAnimationFrame(frame);
